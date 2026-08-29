@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Alther That - Explorations</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Fraunces:opsz,wght@9..144,300;9..144,400&display=swap" rel="stylesheet">
+    <!-- Tambahkan GSAP untuk animasi halus (tap/hover discrete states saja) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #f5f5f5; /* Sesuai gambar referensi */
+            color: #1a1a1a;
+        }
+        #scene {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+            touch-action: none; /* cegah gesture browser bentrok sama OrbitControls di touchscreen */
+            cursor: grab;
+        }
+        #scene:active { cursor: grabbing; }
+        .nav {
+            position: fixed;
+            top: 0;
+            width: 100%;
+            padding: 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 10;
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+        .nav * { pointer-events: auto; }
+        .logo {
+            font-family: 'Fraunces', serif;
+            font-size: 1.5rem;
+            text-decoration: none;
+            color: inherit;
+            font-weight: 400;
+        }
+        nav a {
+            margin-left: 2rem;
+            text-decoration: none;
+            color: inherit;
+            font-size: 0.9rem;
+            opacity: 0.6;
+            transition: opacity 0.3s;
+        }
+        nav a.active, nav a:hover { opacity: 1; }
+        .nav-right { display: flex; gap: 1rem; }
+        .filter-btn, .menu-btn {
+            background: none;
+            border: 1px solid #1a1a1a;
+            padding: 0.5rem 1rem;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 0.8rem;
+            transition: all 0.3s;
+        }
+        .filter-btn:hover, .menu-btn:hover {
+            background: #1a1a1a;
+            color: #fff;
+        }
+        .filters {
+            position: fixed;
+            left: 2rem;
+            top: 50%;
+            transform: translateY(-50%) translateX(-120%);
+            z-index: 10;
+            transition: transform 0.6s cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        .filters.open { transform: translateY(-50%) translateX(0); }
+        .filters h3 {
+            font-family: 'Fraunces', serif;
+            margin-bottom: 1rem;
+            font-weight: 400;
+        }
+        .filters ul { list-style: none; padding: 0; }
+        .filters button {
+            display: block;
+            width: 100%;
+            text-align: left;
+            background: none;
+            border: none;
+            padding: 0.5rem 0;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 1rem;
+            opacity: 0.5;
+            transition: opacity 0.3s;
+        }
+        .filters button.active, .filters button:hover { opacity: 1; }
+
+        /* Footer filter bar dari referensi gambar */
+        .bottom-bar {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            background: #333;
+            color: white;
+            display: flex;
+            padding: 0.5rem 2rem;
+            box-sizing: border-box;
+            z-index: 10;
+            font-size: 0.8rem;
+            gap: 2rem;
+        }
+        .bottom-bar div { display: flex; gap: 1rem; align-items: center; }
+        .bottom-bar span.dot { display: inline-block; width: 8px; height: 8px; background: white; border-radius: 50%; }
+
+        .overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(245, 245, 245, 0.95);
+            z-index: 100;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.6s cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        .overlay.open { opacity: 1; pointer-events: auto; }
+        .close {
+            position: absolute;
+            top: 2rem;
+            right: 2rem;
+            font-size: 2rem;
+            background: none;
+            border: none;
+            cursor: pointer;
+        }
+        .overlay-content { display: flex; max-width: 90vw; max-height: 90vh; gap: 3rem; }
+        .overlay-img { width: 400px; height: 550px; background-size: cover; background-position: center; }
+        .overlay-meta { display: flex; flex-direction: column; justify-content: center; max-width: 400px; }
+        .overlay-meta h2 { font-family: 'Fraunces', serif; font-size: 2.5rem; margin-bottom: 1rem; font-weight: 400; }
+        .overlay-meta p { font-size: 1rem; line-height: 1.6; opacity: 0.7; margin-bottom: 1rem; }
+
+        .loader {
+            position: fixed;
+            inset: 0;
+            background: #f5f5f5;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            transition: opacity 0.6s;
+        }
+        .loader.hidden { opacity: 0; pointer-events: none; }
+        .loader-bar { width: 200px; height: 2px; background: #ddd; margin-bottom: 1rem; position: relative; overflow: hidden; }
+        .loader-bar span { position: absolute; left: 0; top: 0; height: 100%; width: 50%; background: #1a1a1a; animation: load 1.5s infinite ease-in-out; }
+        @keyframes load { 0% { transform: translateX(-100%); } 100% { transform: translateX(200%); } }
+    </style>
+    <!-- Module Map untuk Three.js -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+    <canvas id="scene"></canvas>
+
+    <header class="nav">
+        <a href="#" class="logo">alther that</a>
+        <nav>
+            <a href="#">Shop</a>
+            <a href="#" class="active">Explorations</a>
+            <a href="#">Information</a>
+            <a href="#">Archive</a>
+        </nav>
+        <div class="nav-right">
+            <button class="filter-btn" id="filterBtn">Filters <span>+</span></button>
+        </div>
+    </header>
+
+    <aside class="filters" id="filters">
+        <h3>Filters</h3>
+        <ul>
+            <li><button class="active" data-cat="all">All</button></li>
+            <li><button data-cat="environment">Environment</button></li>
+            <li><button data-cat="product">Product</button></li>
+            <li><button data-cat="prototype">Prototype</button></li>
+            <li><button data-cat="research">Research</button></li>
+        </ul>
+    </aside>
+
+    <div class="bottom-bar">
+        <div>Filters</div>
+        <div><span class="dot"></span> All</div>
+        <div><span class="dot"></span> Environment</div>
+        <div><span class="dot"></span> Product</div>
+        <div><span class="dot"></span> Prototype</div>
+        <div><span class="dot"></span> Research</div>
+    </div>
+
+    <div class="overlay" id="overlay" aria-hidden="true">
+        <button class="close" id="closeOverlay" aria-label="Close">×</button>
+        <div class="overlay-content">
+            <div class="overlay-img" id="overlayImg"></div>
+            <div class="overlay-meta">
+                <h2 id="overlayTitle"></h2>
+                <p id="overlayCategory" style="text-transform: uppercase; font-size: 0.8rem; letter-spacing: 1px;"></p>
+                <p id="overlayDesc"></p>
+            </div>
+        </div>
+    </div>
+
+    <div class="loader" id="loader">
+        <div class="loader-bar"><span></span></div>
+        <p>Loading structure...</p>
+    </div>
+
+    <script type="module" src="main.js"></script>
+</body>
+</html>
