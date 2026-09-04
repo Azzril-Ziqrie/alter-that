@@ -2,169 +2,651 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    >
+
     <title>Alther That - Explorations</title>
+
+    <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Fraunces:opsz,wght@9..144,300;9..144,400&display=swap" rel="stylesheet">
-    <!-- Tambahkan GSAP untuk animasi halus (tap/hover discrete states saja) -->
+
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Fraunces:opsz,wght@9..144,300;9..144,400&display=swap"
+        rel="stylesheet"
+    >
+
+    <!-- GSAP -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+
     <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        html,
         body {
+            width: 100%;
+            height: 100%;
             margin: 0;
             padding: 0;
             overflow: hidden;
-            font-family: 'Inter', sans-serif;
-            background-color: #f5f5f5; /* Sesuai gambar referensi */
-            color: #1a1a1a;
         }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f5f5f5;
+            color: #1a1a1a;
+
+            overscroll-behavior: none;
+            touch-action: none;
+        }
+
+        button,
+        a {
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* =========================================================
+           THREE.JS SCENE
+        ========================================================= */
+
         #scene {
             position: fixed;
-            top: 0;
-            left: 0;
+            inset: 0;
+
             width: 100vw;
             height: 100vh;
+
             z-index: 1;
-            touch-action: none; /* cegah gesture browser bentrok sama OrbitControls di touchscreen */
+
+            display: block;
+
+            touch-action: none;
+
             cursor: grab;
         }
-        #scene:active { cursor: grabbing; }
+
+        #scene:active {
+            cursor: grabbing;
+        }
+
+        /* =========================================================
+           NAVIGATION
+        ========================================================= */
+
         .nav {
             position: fixed;
-            top: 0;
-            width: 100%;
-            padding: 2rem;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            z-index: 10;
-            pointer-events: none;
-            box-sizing: border-box;
-        }
-        .nav * { pointer-events: auto; }
-        .logo {
-            font-family: 'Fraunces', serif;
-            font-size: 1.5rem;
-            text-decoration: none;
-            color: inherit;
-            font-weight: 400;
-        }
-        nav a {
-            margin-left: 2rem;
-            text-decoration: none;
-            color: inherit;
-            font-size: 0.9rem;
-            opacity: 0.6;
-            transition: opacity 0.3s;
-        }
-        nav a.active, nav a:hover { opacity: 1; }
-        .nav-right { display: flex; gap: 1rem; }
-        .filter-btn, .menu-btn {
-            background: none;
-            border: 1px solid #1a1a1a;
-            padding: 0.5rem 1rem;
-            cursor: pointer;
-            font-family: inherit;
-            font-size: 0.8rem;
-            transition: all 0.3s;
-        }
-        .filter-btn:hover, .menu-btn:hover {
-            background: #1a1a1a;
-            color: #fff;
-        }
-        .filters {
-            position: fixed;
-            left: 2rem;
-            top: 50%;
-            transform: translateY(-50%) translateX(-120%);
-            z-index: 10;
-            transition: transform 0.6s cubic-bezier(0.23, 1, 0.32, 1);
-        }
-        .filters.open { transform: translateY(-50%) translateX(0); }
-        .filters h3 {
-            font-family: 'Fraunces', serif;
-            margin-bottom: 1rem;
-            font-weight: 400;
-        }
-        .filters ul { list-style: none; padding: 0; }
-        .filters button {
-            display: block;
-            width: 100%;
-            text-align: left;
-            background: none;
-            border: none;
-            padding: 0.5rem 0;
-            cursor: pointer;
-            font-family: inherit;
-            font-size: 1rem;
-            opacity: 0.5;
-            transition: opacity 0.3s;
-        }
-        .filters button.active, .filters button:hover { opacity: 1; }
 
-        /* Footer filter bar dari referensi gambar */
-        .bottom-bar {
-            position: fixed;
-            bottom: 0;
+            top: 0;
             left: 0;
+
             width: 100%;
-            background: #333;
-            color: white;
-            display: flex;
-            padding: 0.5rem 2rem;
-            box-sizing: border-box;
+
+            padding:
+                max(2rem, env(safe-area-inset-top))
+                max(2rem, env(safe-area-inset-right))
+                2rem
+                max(2rem, env(safe-area-inset-left));
+
+            display: grid;
+
+            grid-template-columns: 1fr auto 1fr;
+
+            align-items: center;
+
             z-index: 10;
-            font-size: 0.8rem;
+
+            pointer-events: none;
+        }
+
+        .nav * {
+            pointer-events: auto;
+        }
+
+        .logo {
+            justify-self: start;
+
+            font-family: 'Fraunces', serif;
+
+            font-size: 1.5rem;
+
+            font-weight: 400;
+
+            text-decoration: none;
+
+            color: inherit;
+
+            white-space: nowrap;
+        }
+
+        .nav nav {
+            justify-self: center;
+
+            display: flex;
+
+            align-items: center;
+
             gap: 2rem;
         }
-        .bottom-bar div { display: flex; gap: 1rem; align-items: center; }
-        .bottom-bar span.dot { display: inline-block; width: 8px; height: 8px; background: white; border-radius: 50%; }
 
-        .overlay {
-            position: fixed;
-            inset: 0;
-            background: rgba(245, 245, 245, 0.95);
-            z-index: 100;
+        .nav nav a {
+            text-decoration: none;
+
+            color: inherit;
+
+            font-size: 0.9rem;
+
+            opacity: 0.55;
+
+            transition: opacity 0.3s ease;
+        }
+
+        .nav nav a.active,
+        .nav nav a:hover {
+            opacity: 1;
+        }
+
+        .nav-right {
+            justify-self: end;
+
             display: flex;
-            justify-content: center;
-            align-items: center;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.6s cubic-bezier(0.23, 1, 0.32, 1);
+
+            gap: 1rem;
         }
-        .overlay.open { opacity: 1; pointer-events: auto; }
-        .close {
-            position: absolute;
-            top: 2rem;
-            right: 2rem;
-            font-size: 2rem;
-            background: none;
-            border: none;
+
+        .filter-btn,
+        .menu-btn {
+            appearance: none;
+
+            background: transparent;
+
+            border: 1px solid #1a1a1a;
+
+            padding: 0.55rem 1rem;
+
             cursor: pointer;
+
+            font-family: inherit;
+
+            font-size: 0.8rem;
+
+            color: inherit;
+
+            transition:
+                background 0.3s ease,
+                color 0.3s ease;
         }
-        .overlay-content { display: flex; max-width: 90vw; max-height: 90vh; gap: 3rem; }
-        .overlay-img { width: 400px; height: 550px; background-size: cover; background-position: center; }
-        .overlay-meta { display: flex; flex-direction: column; justify-content: center; max-width: 400px; }
-        .overlay-meta h2 { font-family: 'Fraunces', serif; font-size: 2.5rem; margin-bottom: 1rem; font-weight: 400; }
-        .overlay-meta p { font-size: 1rem; line-height: 1.6; opacity: 0.7; margin-bottom: 1rem; }
+
+        .filter-btn:hover,
+        .menu-btn:hover {
+            background: #1a1a1a;
+
+            color: #ffffff;
+        }
+
+        /* =========================================================
+           FILTER PANEL
+        ========================================================= */
+
+        .filters {
+            position: fixed;
+
+            left: max(2rem, env(safe-area-inset-left));
+
+            top: 50%;
+
+            transform:
+                translateY(-50%)
+                translateX(calc(-100% - 4rem));
+
+            z-index: 10;
+
+            transition:
+                transform 0.6s
+                cubic-bezier(0.23, 1, 0.32, 1);
+
+            pointer-events: auto;
+        }
+
+        .filters.open {
+            transform:
+                translateY(-50%)
+                translateX(0);
+        }
+
+        .filters h3 {
+            margin: 0 0 1rem;
+
+            font-family: 'Fraunces', serif;
+
+            font-weight: 400;
+
+            font-size: 1.35rem;
+        }
+
+        .filters ul {
+            list-style: none;
+
+            padding: 0;
+
+            margin: 0;
+        }
+
+        .filters button {
+            display: block;
+
+            width: 100%;
+
+            padding: 0.5rem 0;
+
+            background: none;
+
+            border: none;
+
+            cursor: pointer;
+
+            text-align: left;
+
+            font-family: inherit;
+
+            font-size: 1rem;
+
+            color: inherit;
+
+            opacity: 0.45;
+
+            transition: opacity 0.3s ease;
+        }
+
+        .filters button.active,
+        .filters button:hover {
+            opacity: 1;
+        }
+
+        /* =========================================================
+           BOTTOM BAR
+        ========================================================= */
+
+        .bottom-bar {
+            position: fixed;
+
+            bottom: 0;
+            left: 0;
+
+            width: 100%;
+
+            padding:
+                0.55rem
+                max(2rem, env(safe-area-inset-right))
+                max(
+                    0.55rem,
+                    env(safe-area-inset-bottom)
+                )
+                max(2rem, env(safe-area-inset-left));
+
+            display: flex;
+
+            align-items: center;
+
+            gap: 2rem;
+
+            overflow-x: auto;
+
+            background: #333333;
+
+            color: white;
+
+            z-index: 10;
+
+            font-size: 0.8rem;
+
+            white-space: nowrap;
+
+            scrollbar-width: none;
+        }
+
+        .bottom-bar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .bottom-bar div {
+            display: flex;
+
+            align-items: center;
+
+            gap: 0.6rem;
+
+            flex: none;
+        }
+
+        .bottom-bar .dot {
+            display: inline-block;
+
+            width: 8px;
+            height: 8px;
+
+            flex: none;
+
+            border-radius: 50%;
+
+            background: white;
+        }
+
+        /* =========================================================
+           INFO PANEL
+        ========================================================= */
+
+        .info-panel {
+            position: fixed;
+
+            left: 0;
+            right: 0;
+            bottom: 0;
+
+            z-index: 20;
+
+            padding:
+                4rem
+                max(2rem, env(safe-area-inset-right))
+                max(
+                    4.5rem,
+                    calc(4.5rem + env(safe-area-inset-bottom))
+                )
+                max(2rem, env(safe-area-inset-left));
+
+            background:
+                linear-gradient(
+                    to top,
+                    rgba(245, 245, 245, 0.94) 8%,
+                    rgba(245, 245, 245, 0.7) 45%,
+                    rgba(245, 245, 245, 0) 100%
+                );
+
+            opacity: 0;
+
+            pointer-events: none;
+        }
+
+        .info-panel-inner {
+            max-width: 480px;
+
+            margin: 0 auto;
+
+            text-align: center;
+        }
+
+        .info-panel h2 {
+            margin: 0 0 0.4rem;
+
+            font-family: 'Fraunces', serif;
+
+            font-size: 1.5rem;
+
+            font-weight: 400;
+        }
+
+        .info-panel p.cat {
+            margin: 0 0 0.6rem;
+
+            text-transform: uppercase;
+
+            font-size: 0.75rem;
+
+            letter-spacing: 1px;
+
+            opacity: 0.5;
+        }
+
+        .info-panel p.desc {
+            margin: 0;
+
+            font-size: 0.9rem;
+
+            line-height: 1.6;
+
+            opacity: 0.7;
+        }
+
+        /* =========================================================
+           CLOSE ZOOM
+        ========================================================= */
+
+        .close-zoom {
+            position: fixed;
+
+            top: max(2rem, env(safe-area-inset-top));
+            right: max(2rem, env(safe-area-inset-right));
+
+            z-index: 30;
+
+            width: 44px;
+            height: 44px;
+
+            display: grid;
+
+            place-items: center;
+
+            padding: 0;
+
+            background: rgba(245, 245, 245, 0.6);
+
+            border: 0;
+
+            border-radius: 50%;
+
+            color: inherit;
+
+            font-family: inherit;
+
+            font-size: 2rem;
+
+            font-weight: 300;
+
+            line-height: 1;
+
+            cursor: pointer;
+
+            opacity: 0;
+
+            pointer-events: none;
+
+            transition:
+                opacity 0.3s ease,
+                background 0.3s ease;
+        }
+
+        .close-zoom.visible {
+            opacity: 0.7;
+
+            pointer-events: auto;
+        }
+
+        .close-zoom.visible:hover {
+            opacity: 1;
+
+            background: rgba(245, 245, 245, 0.95);
+        }
+
+        /* =========================================================
+           LOADER
+        ========================================================= */
 
         .loader {
             position: fixed;
+
             inset: 0;
-            background: #f5f5f5;
+
             z-index: 1000;
+
             display: flex;
+
             flex-direction: column;
-            justify-content: center;
+
             align-items: center;
-            transition: opacity 0.6s;
+
+            justify-content: center;
+
+            background: #f5f5f5;
+
+            transition: opacity 0.6s ease;
         }
-        .loader.hidden { opacity: 0; pointer-events: none; }
-        .loader-bar { width: 200px; height: 2px; background: #ddd; margin-bottom: 1rem; position: relative; overflow: hidden; }
-        .loader-bar span { position: absolute; left: 0; top: 0; height: 100%; width: 50%; background: #1a1a1a; animation: load 1.5s infinite ease-in-out; }
-        @keyframes load { 0% { transform: translateX(-100%); } 100% { transform: translateX(200%); } }
+
+        .loader.hidden {
+            opacity: 0;
+
+            pointer-events: none;
+        }
+
+        .loader-bar {
+            position: relative;
+
+            width: 200px;
+            height: 2px;
+
+            margin-bottom: 1rem;
+
+            overflow: hidden;
+
+            background: #dddddd;
+        }
+
+        .loader-bar span {
+            position: absolute;
+
+            top: 0;
+            left: 0;
+
+            width: 50%;
+            height: 100%;
+
+            background: #1a1a1a;
+
+            animation: loadingBar 1.5s infinite ease-in-out;
+        }
+
+        .loader p {
+            margin: 0;
+
+            font-size: 0.85rem;
+
+            opacity: 0.6;
+        }
+
+        @keyframes loadingBar {
+            0% {
+                transform: translateX(-100%);
+            }
+
+            100% {
+                transform: translateX(200%);
+            }
+        }
+
+        /* =========================================================
+           TABLET
+        ========================================================= */
+
+        @media (max-width: 900px) {
+            .nav {
+                grid-template-columns: 1fr auto;
+            }
+
+            .nav nav {
+                display: none;
+            }
+
+            .nav-right {
+                grid-column: 2;
+            }
+        }
+
+        /* =========================================================
+           MOBILE
+        ========================================================= */
+
+        @media (max-width: 600px) {
+            .nav {
+                padding:
+                    max(1.15rem, env(safe-area-inset-top))
+                    max(1.15rem, env(safe-area-inset-right))
+                    1rem
+                    max(1.15rem, env(safe-area-inset-left));
+            }
+
+            .logo {
+                font-size: 1.3rem;
+            }
+
+            .filter-btn {
+                padding: 0.5rem 0.8rem;
+
+                font-size: 0.75rem;
+            }
+
+            .filters {
+                left: max(1.15rem, env(safe-area-inset-left));
+            }
+
+            .bottom-bar {
+                padding-left:
+                    max(1.15rem, env(safe-area-inset-left));
+
+                padding-right:
+                    max(1.15rem, env(safe-area-inset-right));
+
+                gap: 1.4rem;
+
+                font-size: 0.72rem;
+            }
+
+            .info-panel {
+                padding-left:
+                    max(1.15rem, env(safe-area-inset-left));
+
+                padding-right:
+                    max(1.15rem, env(safe-area-inset-right));
+
+                padding-bottom:
+                    max(
+                        4.3rem,
+                        calc(
+                            4.3rem +
+                            env(safe-area-inset-bottom)
+                        )
+                    );
+            }
+
+            .info-panel h2 {
+                font-size: 1.3rem;
+            }
+
+            .info-panel p.desc {
+                font-size: 0.82rem;
+
+                line-height: 1.5;
+            }
+
+            .close-zoom {
+                top:
+                    max(
+                        1rem,
+                        env(safe-area-inset-top)
+                    );
+
+                right:
+                    max(
+                        1rem,
+                        env(safe-area-inset-right)
+                    );
+            }
+        }
     </style>
-    <!-- Module Map untuk Three.js -->
+
+    <!-- THREE.JS IMPORT MAP -->
     <script type="importmap">
     {
         "imports": {
@@ -174,59 +656,185 @@
     }
     </script>
 </head>
+
 <body>
+
+    <!-- THREE.JS CANVAS -->
     <canvas id="scene"></canvas>
 
+    <!-- NAV -->
     <header class="nav">
-        <a href="#" class="logo">alther that</a>
+
+        <a href="#" class="logo">
+            alther that
+        </a>
+
         <nav>
             <a href="#">Shop</a>
             <a href="#" class="active">Explorations</a>
             <a href="#">Information</a>
             <a href="#">Archive</a>
         </nav>
+
         <div class="nav-right">
-            <button class="filter-btn" id="filterBtn">Filters <span>+</span></button>
+            <button
+                class="filter-btn"
+                id="filterBtn"
+                type="button"
+            >
+                Filters
+                <span>+</span>
+            </button>
         </div>
+
     </header>
 
-    <aside class="filters" id="filters">
+    <!-- FILTER PANEL -->
+    <aside
+        class="filters"
+        id="filters"
+    >
+
         <h3>Filters</h3>
+
         <ul>
-            <li><button class="active" data-cat="all">All</button></li>
-            <li><button data-cat="environment">Environment</button></li>
-            <li><button data-cat="product">Product</button></li>
-            <li><button data-cat="prototype">Prototype</button></li>
-            <li><button data-cat="research">Research</button></li>
+            <li>
+                <button
+                    class="active"
+                    data-cat="all"
+                    type="button"
+                >
+                    All
+                </button>
+            </li>
+
+            <li>
+                <button
+                    data-cat="environment"
+                    type="button"
+                >
+                    Environment
+                </button>
+            </li>
+
+            <li>
+                <button
+                    data-cat="product"
+                    type="button"
+                >
+                    Product
+                </button>
+            </li>
+
+            <li>
+                <button
+                    data-cat="prototype"
+                    type="button"
+                >
+                    Prototype
+                </button>
+            </li>
+
+            <li>
+                <button
+                    data-cat="research"
+                    type="button"
+                >
+                    Research
+                </button>
+            </li>
         </ul>
+
     </aside>
 
+    <!-- BOTTOM BAR -->
     <div class="bottom-bar">
-        <div>Filters</div>
-        <div><span class="dot"></span> All</div>
-        <div><span class="dot"></span> Environment</div>
-        <div><span class="dot"></span> Product</div>
-        <div><span class="dot"></span> Prototype</div>
-        <div><span class="dot"></span> Research</div>
-    </div>
 
-    <div class="overlay" id="overlay" aria-hidden="true">
-        <button class="close" id="closeOverlay" aria-label="Close">×</button>
-        <div class="overlay-content">
-            <div class="overlay-img" id="overlayImg"></div>
-            <div class="overlay-meta">
-                <h2 id="overlayTitle"></h2>
-                <p id="overlayCategory" style="text-transform: uppercase; font-size: 0.8rem; letter-spacing: 1px;"></p>
-                <p id="overlayDesc"></p>
-            </div>
+        <div>
+            Filters
         </div>
+
+        <div>
+            <span class="dot"></span>
+            All
+        </div>
+
+        <div>
+            <span class="dot"></span>
+            Environment
+        </div>
+
+        <div>
+            <span class="dot"></span>
+            Product
+        </div>
+
+        <div>
+            <span class="dot"></span>
+            Prototype
+        </div>
+
+        <div>
+            <span class="dot"></span>
+            Research
+        </div>
+
     </div>
 
-    <div class="loader" id="loader">
-        <div class="loader-bar"><span></span></div>
+    <!-- CLOSE ZOOM -->
+    <button
+        class="close-zoom"
+        id="closeZoom"
+        aria-label="Close"
+        type="button"
+    >
+        ×
+    </button>
+
+    <!-- INFO -->
+    <div
+        class="info-panel"
+        id="infoPanel"
+        aria-hidden="true"
+    >
+
+        <div class="info-panel-inner">
+
+            <h2 id="infoTitle"></h2>
+
+            <p
+                class="cat"
+                id="infoCategory"
+            ></p>
+
+            <p
+                class="desc"
+                id="infoDesc"
+            ></p>
+
+        </div>
+
+    </div>
+
+    <!-- LOADER -->
+    <div
+        class="loader"
+        id="loader"
+    >
+
+        <div class="loader-bar">
+            <span></span>
+        </div>
+
         <p>Loading structure...</p>
+
     </div>
 
-    <script type="module" src="main.js"></script>
+    <!-- MAIN SCRIPT -->
+    <script
+        type="module"
+        src="main.js"
+    ></script>
+
 </body>
 </html>

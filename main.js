@@ -1,404 +1,2692 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const CATEGORIES = ['environment', 'product', 'prototype', 'research'];
+import {
+    OrbitControls
+} from 'three/addons/controls/OrbitControls.js';
 
-const TOTAL_ITEMS = 65;
-const ITEMS = Array.from({ length: TOTAL_ITEMS }, (_, i) => {
-    const cat = CATEGORIES[i % CATEGORIES.length];
-    return {
-        id: i,
-        title: `Exploration No. ${i + 1}`,
-        category: cat,
-        desc: 'A structural study connecting multiple nodes. Drawn from field research and shaped by digital intent in a 3D space.',
-        seed: i + 10
-    };
+
+/* =========================================================
+    DATA
+========================================================= */
+
+/*
+    Jumlah minimum "sel" foto di bola supaya bentuk Jupiter-nya
+    tetap penuh walaupun foto asli di database masih sedikit.
+
+    Kalau foto di database >= angka ini, tidak ada duplikasi
+    sama sekali (semua foto asli, tidak diulang).
+
+    Kalau foto di database < angka ini (misal baru upload 3 foto),
+    foto-foto yang ada akan diulang (cycle) sampai mencapai
+    jumlah ini, supaya bola tetap terlihat penuh.
+*/
+const MIN_SPHERE_COUNT = 60;
+
+// ITEMS akan diisi dari api_photos.php, bukan dummy lagi.
+let ITEMS = [];
+
+/*
+    Menggandakan (mengulang) daftar foto yang ada sampai
+    mencapai minCount, tanpa mengubah data foto aslinya.
+
+    Setiap entri hasil padding tetap punya `dbId` dan `image`
+    yang sama dengan foto sumbernya (jadi teksturnya di-cache
+    dan tidak di-download berkali-kali), hanya `id` (posisi
+    plane di bola) yang dibuat unik per entri.
+*/
+function padItemsToMinimum(items, minCount) {
+
+    if (items.length === 0) {
+        return items;
+    }
+
+    if (items.length >= minCount) {
+        return items.map((item, i) => ({
+            ...item,
+            id: i
+        }));
+    }
+
+    const padded = [];
+
+    for (let i = 0; i < minCount; i++) {
+
+        const source =
+            items[i % items.length];
+
+        padded.push({
+            ...source,
+            id: i
+        });
+    }
+
+    return padded;
+}
+
+/*
+    Ambil data foto asli dari database lewat api_photos.php.
+    file_path yang tersimpan di DB (mis. "uploads/169..._foto.jpg")
+    diasumsikan bisa diakses langsung relatif dari index.html
+    (karena admin.php, api_photos.php, dan folder uploads/
+    berada di folder yang sama dengan index.html).
+*/
+async function fetchPhotos() {
+
+    try {
+
+        const res = await fetch('api_photos.php');
+
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+
+        if (data.error) {
+            throw new Error(data.error);
+        }
+
+        const rawItems = data.map((p, i) => ({
+            id: i,
+            dbId: p.id,
+            title: p.title,
+            category: (p.category || '').toLowerCase(),
+            desc: p.description || '',
+            image: p.file_path
+        }));
+
+        ITEMS = padItemsToMinimum(
+            rawItems,
+            MIN_SPHERE_COUNT
+        );
+
+    } catch (err) {
+
+        console.error('Gagal memuat data foto dari api_photos.php:', err);
+
+        ITEMS = [];
+    }
+}
+
+
+// Logic untuk menampilkan panel upload via console atau trigger sederhana
+window.toggleUploadPanel = () => {
+    const panel = document.getElementById('upload-panel');
+    panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+};
+
+document.getElementById('uploadForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fileInput = document.getElementById('imageInput');
+    const formData = new FormData();
+    formData.append('image', fileInput.files[0]);
+
+    try {
+        const response = await fetch('upload.php', {
+            method: 'POST',
+            body: formData
+        });
+        const result = await response.json();
+        if (result.status === 'success') {
+            alert('Upload berhasil: ' + result.filename);
+            location.reload();
+        } else {
+            alert('Upload gagal: ' + result.message);
+        }
+    } catch (error) {
+        console.error('Error:', error);
+        alert('Terjadi kesalahan saat upload');
+    }
 });
 
-const canvas = document.getElementById('scene');
-const overlay = document.getElementById('overlay');
-const overlayImg = document.getElementById('overlayImg');
-const overlayTitle = document.getElementById('overlayTitle');
-const overlayCategory = document.getElementById('overlayCategory');
-const overlayDesc = document.getElementById('overlayDesc');
-const closeOverlay = document.getElementById('closeOverlay');
-const filterBtn = document.getElementById('filterBtn');
-const filtersPanel = document.getElementById('filters');
-const loader = document.getElementById('loader');
 
-const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    alpha: false,
-    powerPreference: "high-performance"
-});
-// Cap DPR: perbedaan visual 1.5 vs 2x nyaris tak kelihatan, tapi GPU load jauh lebih ringan -> lebih mulus
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-renderer.setSize(window.innerWidth, window.innerHeight, false);
-renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xf5f5f5);
-// Fog dimatikan — sebelumnya bikin foto yang jauh dari kamera pudar jadi putih
-// pas zoom out, padahal maunya foto tetap kelihatan jelas berapa pun jaraknya.
 
-const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 200);
-camera.position.set(0, 0, 30);
+/* =========================================================
+   DOM
+========================================================= */
 
-// =========================================================
-// ORBIT CONTROLS — damping factor bekerja sebagai koefisien per-frame,
-// bukan per-detik, jadi kita kompensasi lewat clock delta di animate()
-// supaya kecepatan rotasi konsisten walau FPS naik-turun (inilah sumber
-// utama kesan "patah-patah" sebelumnya).
-// =========================================================
-const controls = new OrbitControls(camera, canvas);
+const canvas =
+    document.getElementById('scene');
+
+const infoPanel =
+    document.getElementById('infoPanel');
+
+const infoTitle =
+    document.getElementById('infoTitle');
+
+const infoCategory =
+    document.getElementById('infoCategory');
+
+const infoDesc =
+    document.getElementById('infoDesc');
+
+const closeZoomBtn =
+    document.getElementById('closeZoom');
+
+const filterBtn =
+    document.getElementById('filterBtn');
+
+const filtersPanel =
+    document.getElementById('filters');
+
+const loader =
+    document.getElementById('loader');
+
+
+/* =========================================================
+   CONFIG
+========================================================= */
+
+const sphereRadius = 10;
+
+const MAX_PLANE_WIDTH = 1.8;
+const MAX_PLANE_HEIGHT = 2.4;
+
+const goldenAngle =
+    Math.PI * (3 - Math.sqrt(5));
+
+
+/* =========================================================
+   RENDERER
+========================================================= */
+
+const renderer =
+    new THREE.WebGLRenderer({
+        canvas,
+
+        antialias: true,
+
+        alpha: false,
+
+        powerPreference:
+            'high-performance'
+    });
+
+
+function getPixelRatio() {
+
+    const isMobile =
+        window.innerWidth < 768;
+
+    return Math.min(
+        window.devicePixelRatio,
+        isMobile ? 1.25 : 1.5
+    );
+}
+
+
+renderer.setPixelRatio(
+    getPixelRatio()
+);
+
+renderer.setSize(
+    window.innerWidth,
+    window.innerHeight,
+    false
+);
+
+renderer.outputColorSpace =
+    THREE.SRGBColorSpace;
+
+
+/* =========================================================
+   SCENE
+========================================================= */
+
+const scene =
+    new THREE.Scene();
+
+scene.background =
+    new THREE.Color(0xf5f5f5);
+
+
+/* =========================================================
+   CAMERA
+========================================================= */
+
+const camera =
+    new THREE.PerspectiveCamera(
+        35,
+        window.innerWidth /
+            window.innerHeight,
+
+        0.1,
+
+        200
+    );
+
+
+/*
+    Hitung posisi kamera supaya bola
+    otomatis muat di layar.
+
+    Di mobile portrait horizontal FOV
+    jauh lebih sempit, jadi kamera
+    otomatis ditarik lebih jauh.
+*/
+
+function getHomeDistance() {
+
+    const sphereDiameter =
+        sphereRadius * 2;
+
+    const verticalFov =
+        THREE.MathUtils.degToRad(
+            camera.fov
+        );
+
+    const verticalDistance =
+        (sphereDiameter * 0.5) /
+        Math.tan(
+            verticalFov * 0.5
+        );
+
+    const aspect =
+        window.innerWidth /
+        window.innerHeight;
+
+    const horizontalFov =
+        2 *
+        Math.atan(
+            Math.tan(
+                verticalFov / 2
+            ) * aspect
+        );
+
+    const horizontalDistance =
+        (sphereDiameter * 0.5) /
+        Math.tan(
+            horizontalFov * 0.5
+        );
+
+
+    /*
+        Plane berada sedikit keluar
+        dari sphere, jadi perlu padding.
+    */
+
+    let padding = 1.28;
+
+
+    // Mobile portrait
+    if (
+        window.innerWidth <= 600 &&
+        window.innerHeight >
+        window.innerWidth
+    ) {
+
+        padding = 3.0;
+    }
+
+
+    // Tablet portrait
+    else if (
+        aspect < 1
+    ) {
+
+        padding = 1.38;
+    }
+
+
+    return (
+        Math.max(
+            verticalDistance,
+            horizontalDistance
+        ) * padding
+    );
+}
+
+
+camera.position.set(
+    0,
+    0,
+    getHomeDistance()
+);
+
+
+/* =========================================================
+   CONTROLS
+========================================================= */
+
+const controls =
+    new OrbitControls(
+        camera,
+        canvas
+    );
+
+
 controls.enableDamping = true;
+
 controls.dampingFactor = 0.08;
+
 controls.rotateSpeed = 0.55;
-// Zoom native OrbitControls dimatikan — diganti custom inertia scroll di bawah,
-// karena native wheel-zoom itu step-per-step (nyendat), bukan momentum yang meluncur halus.
+
+
+// Zoom native OrbitControls dimatikan
 controls.enableZoom = false;
-// Zoom in sekarang boleh masuk jauh ke dalam bola (radius bola = 9), dan zoom out
-// dilebarkan biar keseluruhan struktur kelihatan lebih kecil/jauh.
-controls.minDistance = 3;
-controls.maxDistance = 60;
+
+
+// Pan dimatikan
 controls.enablePan = false;
+
+
+controls.minDistance = 3;
+
+controls.maxDistance = 82;
+
+
+// Auto rotate
 controls.autoRotate = true;
-// Arah dibalik (muter ke kanan) dan dipercepat sedikit.
+
 controls.autoRotateSpeed = -2.5;
 
-// Auto-rotate dipause begitu user mulai interaksi, dan baru resume
-// setelah idle sejenak — sebelumnya auto-rotate tetap jalan SAAT user
-// drag, jadi input mouse "berantem" sama rotasi otomatis -> kerasa nyendat.
-let resumeTimer = null;
-let overlayOpen = false;
-controls.addEventListener('start', () => {
-    controls.autoRotate = false;
-    clearTimeout(resumeTimer);
-});
-controls.addEventListener('end', () => {
-    clearTimeout(resumeTimer);
-    resumeTimer = setTimeout(() => {
-        if (!overlayOpen) controls.autoRotate = true;
-    }, 1400);
-});
 
-// =========================================================
-// CUSTOM INERTIA SCROLL (dolly zoom)
-// Wheel event cuma nambah "dorongan" ke velocity, lalu tiap frame velocity
-// itu di-apply ke jarak kamera dan meluruh (friction) — hasilnya scroll
-// meluncur & berhenti pelan-pelan, bukan langsung mentok kayak zoom step biasa.
-// =========================================================
+/*
+    Membatasi orbit supaya kamera
+    tidak benar-benar melewati kutub
+    dan membalik orientasi secara ekstrem.
+*/
+
+controls.minPolarAngle = 0.08;
+
+controls.maxPolarAngle =
+    Math.PI - 0.08;
+
+
+/* =========================================================
+   HOME POSITION
+========================================================= */
+
+let homeCameraPos =
+    camera.position.clone();
+
+let homeTarget =
+    controls.target.clone();
+
+
+/* =========================================================
+   ZOOM STATE
+========================================================= */
+
+let zoomedMesh = null;
+
+
+/* =========================================================
+   CUSTOM INERTIA ZOOM
+========================================================= */
+
 let zoomVelocity = 0;
-const ZOOM_SENSITIVITY = 0.035;
-const ZOOM_FRICTION = 0.9; // per-frame-at-60fps, dikompensasi delta-time di animate()
 
-canvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    // pinch-zoom trackpad kirim deltaY kecil & ctrlKey true -> tetap didukung sama jalur ini
-    zoomVelocity += e.deltaY * ZOOM_SENSITIVITY;
+const ZOOM_SENSITIVITY =
+    0.035;
 
-}, { passive: false });
+const ZOOM_FRICTION =
+    0.9;
 
-const ambient = new THREE.AmbientLight(0xffffff, 1.2);
-scene.add(ambient);
+function createResponsivePlane(texture){
 
-// LoadingManager biar progress loading akurat, bukan cuma nebak lewat timeout
-const manager = new THREE.LoadingManager();
-const textureLoader = new THREE.TextureLoader(manager);
-textureLoader.crossOrigin = 'anonymous';
+    let width = MAX_PLANE_WIDTH;
+    let height = MAX_PLANE_HEIGHT;
 
-manager.onLoad = () => loader.classList.add('hidden');
-// fallback kalau ada request yang gantung
-setTimeout(() => loader.classList.add('hidden'), 6000);
+    if(texture.image && texture.image.width && texture.image.height){
 
-// Fallback kalau gambar eksternal gagal di-load (kena adblock/firewall/offline) —
-// generate placeholder gradient + nomor item pakai canvas, biar plane tetap kelihatan
-// jelas (bukan blank putih nyatu sama background).
-const PLACEHOLDER_COLORS = {
-    environment: ['#cfd8dc', '#90a4ae'],
-    product:     ['#d7ccc8', '#a1887f'],
-    prototype:   ['#c5cae9', '#7986cb'],
-    research:    ['#c8e6c9', '#81c784']
+        const ratio = texture.image.width / texture.image.height;
+
+        /*
+            "Contain-fit" ke dalam box MAX_PLANE_WIDTH x MAX_PLANE_HEIGHT.
+
+            Apapun rasio foto aslinya (landscape lebar, portrait tinggi,
+            atau persegi), foto akan diskalakan supaya pas masuk box ini
+            tanpa terpotong dan tanpa melebihi salah satu sisi box —
+            jadi semua foto tetap "seirama" ukurannya di bola meskipun
+            rasionya beda-beda.
+        */
+
+        const boxRatio =
+            MAX_PLANE_WIDTH / MAX_PLANE_HEIGHT;
+
+        if(ratio >= boxRatio){
+
+            // Foto relatif lebih landscape dari box -> lebar jadi batas
+            width = MAX_PLANE_WIDTH;
+            height = width / ratio;
+
+        }else{
+
+            // Foto relatif lebih portrait dari box -> tinggi jadi batas
+            height = MAX_PLANE_HEIGHT;
+            width = height * ratio;
+
+        }
+
+    }
+
+    return new THREE.PlaneGeometry(
+        width,
+        height
+    );
+}
+
+
+// Pinch zoom dua jari untuk mobile
+let lastPinchDistance = null;
+
+canvas.addEventListener(
+    'touchmove',
+    (event)=>{
+
+        if(event.touches.length === 2){
+
+            event.preventDefault();
+
+            const dx =
+                event.touches[0].clientX -
+                event.touches[1].clientX;
+
+            const dy =
+                event.touches[0].clientY -
+                event.touches[1].clientY;
+
+            const distance =
+                Math.sqrt(dx * dx + dy * dy);
+
+
+            if(lastPinchDistance !== null){
+
+                const delta =
+                    distance - lastPinchDistance;
+
+
+                const direction =
+                    camera.position
+                    .clone()
+                    .sub(controls.target)
+                    .normalize();
+
+
+                const currentDistance =
+                    camera.position.distanceTo(
+                        controls.target
+                    );
+
+
+                let newDistance =
+                    currentDistance - delta * 0.05;
+
+
+                newDistance =
+                    THREE.MathUtils.clamp(
+                        newDistance,
+                        controls.minDistance,
+                        controls.maxDistance
+                    );
+
+
+                camera.position.copy(
+                    controls.target
+                    .clone()
+                    .add(
+                        direction.multiplyScalar(newDistance)
+                    )
+                );
+
+            }
+
+            lastPinchDistance = distance;
+
+        }
+
+    },
+    {
+        passive:false
+    }
+);
+
+
+canvas.addEventListener(
+    'touchend',
+    ()=>{
+        lastPinchDistance = null;
+    }
+);
+
+
+
+canvas.addEventListener(
+    'wheel',
+
+    (event) => {
+
+        event.preventDefault();
+
+
+        /*
+            Ketika sedang fokus foto,
+            wheel tidak mengubah kamera.
+        */
+
+        if (zoomedMesh) {
+            return;
+        }
+
+
+        zoomVelocity +=
+            event.deltaY *
+            ZOOM_SENSITIVITY;
+    },
+
+    {
+        passive: false
+    }
+);
+
+
+/* =========================================================
+   LIGHT
+========================================================= */
+
+const ambient =
+    new THREE.AmbientLight(
+        0xffffff,
+        1.2
+    );
+
+scene.add(
+    ambient
+);
+
+
+/* =========================================================
+   TEXTURE LOADER
+========================================================= */
+
+const manager =
+    new THREE.LoadingManager();
+
+const textureLoader =
+    new THREE.TextureLoader(
+        manager
+    );
+
+textureLoader.crossOrigin =
+    'anonymous';
+
+
+manager.onLoad = () => {
+
+    loader.classList.add(
+        'hidden'
+    );
 };
-function makePlaceholderTexture(item) {
-    const c = document.createElement('canvas');
-    c.width = 300; c.height = 390;
-    const ctx = c.getContext('2d');
-    const [c1, c2] = PLACEHOLDER_COLORS[item.category] || ['#e0e0e0', '#bdbdbd'];
-    const grad = ctx.createLinearGradient(0, 0, 0, c.height);
-    grad.addColorStop(0, c1);
-    grad.addColorStop(1, c2);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.font = '600 22px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`No. ${item.id + 1}`, c.width / 2, c.height / 2);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+
+
+/*
+    Fallback apabila gambar
+    atau koneksi lambat.
+*/
+
+setTimeout(
+    () => {
+
+        loader.classList.add(
+            'hidden'
+        );
+
+    },
+
+    6000
+);
+
+
+/* =========================================================
+   PLACEHOLDER
+========================================================= */
+
+const PLACEHOLDER_COLORS = {
+
+    environment: [
+        '#cfd8dc',
+        '#90a4ae'
+    ],
+
+    product: [
+        '#d7ccc8',
+        '#a1887f'
+    ],
+
+    prototype: [
+        '#c5cae9',
+        '#7986cb'
+    ],
+
+    research: [
+        '#c8e6c9',
+        '#81c784'
+    ]
+};
+
+
+function makePlaceholderTexture(
+    item
+) {
+
+    const placeholderCanvas =
+        document.createElement(
+            'canvas'
+        );
+
+    placeholderCanvas.width =
+        600;
+
+    placeholderCanvas.height =
+        780;
+
+
+    const ctx =
+        placeholderCanvas.getContext(
+            '2d'
+        );
+
+
+    const colors =
+        PLACEHOLDER_COLORS[
+            item.category
+        ] || [
+            '#e0e0e0',
+            '#bdbdbd'
+        ];
+
+
+    const [
+        color1,
+        color2
+    ] = colors;
+
+
+    const gradient =
+        ctx.createLinearGradient(
+            0,
+            0,
+            0,
+            placeholderCanvas.height
+        );
+
+
+    gradient.addColorStop(
+        0,
+        color1
+    );
+
+    gradient.addColorStop(
+        1,
+        color2
+    );
+
+
+    ctx.fillStyle =
+        gradient;
+
+    ctx.fillRect(
+        0,
+        0,
+        placeholderCanvas.width,
+        placeholderCanvas.height
+    );
+
+
+    ctx.fillStyle =
+        'rgba(255,255,255,0.9)';
+
+
+    ctx.font =
+        '600 40px Inter, sans-serif';
+
+
+    ctx.textAlign =
+        'center';
+
+
+    ctx.textBaseline =
+        'middle';
+
+
+    ctx.fillText(
+        `No. ${item.id + 1}`,
+
+        placeholderCanvas.width / 2,
+
+        placeholderCanvas.height / 2
+    );
+
+
+    const texture =
+        new THREE.CanvasTexture(
+            placeholderCanvas
+        );
+
+
+    texture.colorSpace =
+        THREE.SRGBColorSpace;
+
+
+    return texture;
 }
 
-const loadedTextures = new Map();
-function loadTexture(item) {
-    const seed = item.seed;
-    if (loadedTextures.has(seed)) return loadedTextures.get(seed);
-    // Ukuran diperkecil (300x390) khusus thumbnail grid -> jauh lebih ringan di-load,
-    // gambar full-res tetap dipakai pas overlay dibuka.
-    const url = `https://picsum.photos/seed/structure${seed}/300/390`;
-    const tex = textureLoader.load(url, undefined, undefined, () => {
-        console.warn(`Texture gagal di-load (cek console Network tab / adblocker): seed ${seed}`);
-        // Ganti ke placeholder canvas begitu request gagal, mesh mana pun yang
-        // sedang pakai texture ini otomatis ikut update karena reference sama.
-        const fallback = makePlaceholderTexture(item);
-        tex.image = fallback.image;
-        tex.needsUpdate = true;
-    });
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    loadedTextures.set(seed, tex);
-    return tex;
+
+/* =========================================================
+   LOAD TEXTURE
+========================================================= */
+
+const loadedTextures =
+    new Map();
+
+
+function loadTexture(
+    item
+) {
+
+    /*
+        Sekarang pakai file_path asli dari
+        database (mis. "uploads/xxx.jpg"),
+        bukan lagi picsum.photos/seed/...
+    */
+
+    if (
+        loadedTextures.has(
+            item.dbId
+        )
+    ) {
+
+        return loadedTextures.get(
+            item.dbId
+        );
+    }
+
+
+    if (!item.image) {
+
+        const fallback =
+            makePlaceholderTexture(item);
+
+        loadedTextures.set(
+            item.dbId,
+            fallback
+        );
+
+        return fallback;
+    }
+
+
+    const url =
+        item.image;
+
+
+    const texture =
+        textureLoader.load(
+
+            url,
+
+            /*
+                onLoad: pada titik ini texture.image sudah
+                terisi dengan dimensi asli gambar. Semua plane
+                (termasuk hasil padding/duplikasi) yang memakai
+                dbId ini di-resize ulang supaya mengikuti rasio
+                asli foto, bukan lagi ukuran default sementara.
+            */
+
+            () => {
+
+                refreshPlaneGeometry(
+                    item.dbId,
+                    texture
+                );
+            },
+
+            undefined,
+
+            () => {
+
+                console.warn(
+                    `Texture gagal dimuat: ${url}`
+                );
+
+
+                const fallback =
+                    makePlaceholderTexture(
+                        item
+                    );
+
+
+                texture.image =
+                    fallback.image;
+
+
+                texture.needsUpdate =
+                    true;
+
+
+                refreshPlaneGeometry(
+                    item.dbId,
+                    texture
+                );
+            }
+        );
+
+
+    texture.colorSpace =
+        THREE.SRGBColorSpace;
+
+
+    /*
+        Sedikit meningkatkan
+        ketajaman tekstur.
+    */
+
+    texture.anisotropy =
+        Math.min(
+            4,
+            renderer.capabilities
+                .getMaxAnisotropy()
+        );
+
+
+    loadedTextures.set(
+        item.dbId,
+        texture
+    );
+
+
+    return texture;
 }
 
-const galleryGroup = new THREE.Group();
-scene.add(galleryGroup);
 
-// Foto diperkecil sedikit biar pas zoom out keseluruhan bola kelihatan lebih rapi/nggak penuh.
-const planeW = 1.7;
-const planeH = 2.2;
-const planes = [];
-const sphereRadius = 6;
-const phi = Math.PI * (3 - Math.sqrt(5));
+/*
+    Dipanggil setiap sebuah texture selesai (atau gagal) dimuat.
 
-ITEMS.forEach((item, i) => {
-    const tex = loadTexture(item);
-    const mat = new THREE.MeshBasicMaterial({
-        map: tex,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 1
+    Mencari semua plane di bola yang memakai foto (dbId) tersebut
+    lalu mengganti geometry-nya supaya ukurannya mengikuti rasio
+    asli gambar (landscape/portrait/persegi), bukan ukuran default
+    yang dipakai sementara sebelum gambar selesai di-load.
+*/
+
+function refreshPlaneGeometry(
+    dbId,
+    texture
+) {
+
+    planes.forEach(
+        (plane) => {
+
+            if (
+                plane.userData.dbId !==
+                dbId
+            ) {
+
+                return;
+            }
+
+
+            const newGeometry =
+                createResponsivePlane(
+                    texture
+                );
+
+
+            plane.geometry.dispose();
+
+            plane.geometry =
+                newGeometry;
+        }
+    );
+}
+
+
+/* =========================================================
+   GALLERY GROUP
+========================================================= */
+
+const galleryGroup =
+    new THREE.Group();
+
+scene.add(
+    galleryGroup
+);
+
+
+let planes = [];
+
+let lines = null;
+
+
+/* =========================================================
+   BUILD GALLERY (dipanggil setelah ITEMS terisi dari server)
+========================================================= */
+
+function buildGallery() {
+
+    /*
+        Bersihkan gallery lama (kalau ada)
+        sebelum membangun ulang, supaya
+        fungsi ini aman dipanggil lagi
+        (misalnya setelah upload foto baru).
+    */
+
+    planes.forEach((plane) => {
+        galleryGroup.remove(plane);
+        plane.geometry.dispose();
+        plane.material.dispose();
     });
-    const geom = new THREE.PlaneGeometry(planeW, planeH);
-    const mesh = new THREE.Mesh(geom, mat);
-    mesh.userData = {
-        ...item,
-        initialPosition: new THREE.Vector3(),
-        // state target untuk animasi manual (damp), gantikan gsap per-frame
-        targetOpacity: 0.85,
-        targetScale: 1
-    };
 
-    const y = 1 - (i / (TOTAL_ITEMS - 1)) * 2;
-    const radiusAtY = Math.sqrt(1 - y * y);
-    const theta = phi * i;
+    planes = [];
 
-    const x = Math.cos(theta) * radiusAtY;
-    const z = Math.sin(theta) * radiusAtY;
+    if (lines) {
+        galleryGroup.remove(lines);
+        lines.geometry.dispose();
+        lines.material.dispose();
+        lines = null;
+    }
 
-    const r = sphereRadius;
 
-    mesh.position.set(x * r, y * r, z * r);
-    mesh.userData.initialPosition.copy(mesh.position);
-    mesh.rotation.set(0, 0, 0);
-    mesh.quaternion.set(0, 0, 0, 1);
+    const totalItems =
+        ITEMS.length;
 
-    galleryGroup.add(mesh);
-    planes.push(mesh);
-});
 
-// GARIS STRUKTUR
-const lineMaterial = new THREE.LineBasicMaterial({
-    color: 0x888888,
-    transparent: true,
-    opacity: 0.3,
-    linewidth: 1
-});
+    if (totalItems === 0) {
 
-const points = [];
-const connectionThreshold = 5.5;
+        console.warn(
+            'Tidak ada foto untuk ditampilkan. Cek api_photos.php dan isi tabel photos.'
+        );
 
-for (let i = 0; i < planes.length; i++) {
-    for (let j = i + 1; j < planes.length; j++) {
-        const dist = planes[i].position.distanceTo(planes[j].position);
-        if (dist < connectionThreshold) {
-            points.push(
-                planes[i].position.x, planes[i].position.y, planes[i].position.z,
-                planes[j].position.x, planes[j].position.y, planes[j].position.z
+        return;
+    }
+
+
+    ITEMS.forEach(
+        (item, i) => {
+
+            const texture =
+                loadTexture(
+                    item
+                );
+
+
+            const material =
+                new THREE.MeshBasicMaterial({
+
+                    map:
+                        texture,
+
+                    side:
+                        THREE.DoubleSide,
+
+                    transparent:
+                        true,
+
+                    opacity:
+                        1
+                });
+
+
+            const geometry =
+                createResponsivePlane(texture);
+
+
+            const mesh =
+                new THREE.Mesh(
+                    geometry,
+                    material
+                );
+
+
+            mesh.userData = {
+
+                ...item,
+
+                initialPosition:
+                    new THREE.Vector3(),
+
+                targetOpacity:
+                    1,
+
+                targetScale:
+                    1,
+
+                __dimmed:
+                    false
+            };
+
+
+            /*
+                Fibonacci sphere.
+                Pakai totalItems (bukan TOTAL_ITEMS lagi),
+                supaya sebaran tetap rapi berapapun
+                jumlah foto asli di database.
+            */
+
+            const y =
+                totalItems > 1
+                    ? 1 -
+                      (
+                          i /
+                          (totalItems - 1)
+                      ) * 2
+                    : 0;
+
+
+            const radiusAtY =
+                Math.sqrt(
+                    Math.max(
+                        0,
+                        1 - y * y
+                    )
+                );
+
+
+            const theta =
+                goldenAngle * i;
+
+
+            const x =
+                Math.cos(theta) *
+                radiusAtY;
+
+
+            const z =
+                Math.sin(theta) *
+                radiusAtY;
+
+
+            mesh.position.set(
+
+                x * sphereRadius,
+
+                y * sphereRadius,
+
+                z * sphereRadius
+            );
+
+
+            mesh.userData
+                .initialPosition
+                .copy(
+                    mesh.position
+                );
+
+
+            /*
+                Initial rotation netral.
+                Nantinya setiap frame
+                quaternion akan mengikuti kamera.
+            */
+
+            mesh.rotation.set(
+                0,
+                0,
+                0
+            );
+
+
+            mesh.quaternion.set(
+                0,
+                0,
+                0,
+                1
+            );
+
+
+            galleryGroup.add(
+                mesh
+            );
+
+
+            planes.push(
+                mesh
             );
         }
+    );
+
+
+    /* =========================================================
+       CONNECTION LINES
+    ========================================================= */
+
+    const lineMaterial =
+        new THREE.LineBasicMaterial({
+
+            color:
+                0x888888,
+
+            transparent:
+                true,
+
+            opacity:
+                0.3
+        });
+
+
+    const points = [];
+
+
+    const connectionThreshold =
+        5.5;
+
+
+    for (
+        let i = 0;
+        i < planes.length;
+        i++
+    ) {
+
+        for (
+            let j = i + 1;
+            j < planes.length;
+            j++
+        ) {
+
+            const distance =
+                planes[i]
+                    .position
+                    .distanceTo(
+                        planes[j].position
+                    );
+
+
+            if (
+                distance <
+                connectionThreshold
+            ) {
+
+                points.push(
+
+                    planes[i].position.x,
+                    planes[i].position.y,
+                    planes[i].position.z,
+
+                    planes[j].position.x,
+                    planes[j].position.y,
+                    planes[j].position.z
+                );
+            }
+        }
     }
+
+
+    const lineGeometry =
+        new THREE.BufferGeometry()
+            .setAttribute(
+
+                'position',
+
+                new THREE
+                    .Float32BufferAttribute(
+                        points,
+                        3
+                    )
+            );
+
+
+    lines =
+        new THREE.LineSegments(
+
+            lineGeometry,
+
+            lineMaterial
+        );
+
+
+    galleryGroup.add(
+        lines
+    );
 }
 
-const lineGeometry = new THREE.BufferGeometry().setAttribute(
-    'position', new THREE.Float32BufferAttribute(points, 3)
-);
-const lines = new THREE.LineSegments(lineGeometry, lineMaterial);
-galleryGroup.add(lines);
 
-// RAYCASTER & INTERAKSI
-const raycaster = new THREE.Raycaster();
-const pointer = new THREE.Vector2();
-const pointerScreen = { active: false };
+/* =========================================================
+   RAYCASTER
+========================================================= */
+
+const raycaster =
+    new THREE.Raycaster();
+
+
+const pointer =
+    new THREE.Vector2();
+
+
+const pointerScreen = {
+    active: false
+};
+
+
 let hovered = null;
 
-function onPointerMove(e) {
-    pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
-    pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
-    pointerScreen.active = true;
+
+/* =========================================================
+   POINTER MOVE
+========================================================= */
+
+function updatePointer(
+    event
+) {
+
+    const rect =
+        canvas.getBoundingClientRect();
+
+
+    pointer.x =
+        (
+            (
+                event.clientX -
+                rect.left
+            ) /
+            rect.width
+        ) * 2 - 1;
+
+
+    pointer.y =
+        -(
+            (
+                event.clientY -
+                rect.top
+            ) /
+            rect.height
+        ) * 2 + 1;
+
+
+    pointerScreen.active =
+        true;
 }
-function onPointerLeave() { pointerScreen.active = false; hovered = null; }
-window.addEventListener('pointermove', onPointerMove, { passive: true });
-canvas.addEventListener('pointerleave', onPointerLeave);
+
+
+window.addEventListener(
+    'pointermove',
+    updatePointer,
+    {
+        passive: true
+    }
+);
+
+
+canvas.addEventListener(
+    'pointerleave',
+
+    () => {
+
+        pointerScreen.active =
+            false;
+
+
+        if (
+            hovered &&
+            hovered !==
+            zoomedMesh
+        ) {
+
+            hovered.userData
+                .targetScale =
+                1;
+        }
+
+
+        hovered =
+            null;
+
+
+        canvas.style.cursor =
+            zoomedMesh
+                ? 'zoom-out'
+                : 'grab';
+    }
+);
+
+
+/* =========================================================
+   TAP VS DRAG
+========================================================= */
 
 let dragStart = null;
-canvas.addEventListener('pointerdown', (e) => {
-    dragStart = { x: e.clientX, y: e.clientY, t: performance.now() };
-});
-canvas.addEventListener('pointerup', (e) => {
-    if (!dragStart) return;
-    const dist = Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y);
-    const dt = performance.now() - dragStart.t;
-    dragStart = null;
-    if (dist < 5 && dt < 400) onTap();
-});
+
+
+canvas.addEventListener(
+    'pointerdown',
+
+    (event) => {
+
+        /*
+            Pastikan pointer raycaster
+            mengikuti lokasi klik bahkan
+            jika user tidak sempat move.
+        */
+
+        updatePointer(
+            event
+        );
+
+
+        dragStart = {
+
+            x:
+                event.clientX,
+
+            y:
+                event.clientY,
+
+            time:
+                performance.now()
+        };
+    }
+);
+
+
+canvas.addEventListener(
+    'pointerup',
+
+    (event) => {
+
+        if (
+            !dragStart
+        ) {
+
+            return;
+        }
+
+
+        updatePointer(
+            event
+        );
+
+
+        const distance =
+            Math.hypot(
+
+                event.clientX -
+                dragStart.x,
+
+                event.clientY -
+                dragStart.y
+            );
+
+
+        const duration =
+            performance.now() -
+            dragStart.time;
+
+
+        dragStart =
+            null;
+
+
+        /*
+            Klik / tap,
+            bukan drag orbit.
+        */
+
+        if (
+            distance < 6 &&
+            duration < 450
+        ) {
+
+            onTap();
+        }
+    }
+);
+
+
+/* =========================================================
+   TAP PHOTO
+========================================================= */
 
 function onTap() {
-    raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects(planes, false);
-    if (hits.length === 0) return;
-    const hit = hits[0].object;
-    if (hit.userData.__dimmed) return;
-    openOverlay(hit.userData);
+
+    raycaster.setFromCamera(
+        pointer,
+        camera
+    );
+
+
+    const hits =
+        raycaster.intersectObjects(
+            planes,
+            false
+        );
+
+
+    /*
+        Klik background ketika sedang
+        zoom = kembali.
+    */
+
+    if (
+        hits.length === 0
+    ) {
+
+        if (
+            zoomedMesh
+        ) {
+
+            zoomOut();
+        }
+
+        return;
+    }
+
+
+    const hit =
+        hits[0].object;
+
+
+    /*
+        Foto yang difilter
+        tidak bisa dibuka.
+    */
+
+    if (
+        hit.userData.__dimmed
+    ) {
+
+        return;
+    }
+
+
+    /*
+        Klik foto yang sama
+        untuk keluar.
+    */
+
+    if (
+        zoomedMesh === hit
+    ) {
+
+        zoomOut();
+
+        return;
+    }
+
+
+    zoomToMesh(
+        hit
+    );
 }
 
-function applyFilter(cat) {
-    planes.forEach(p => {
-        const match = cat === 'all' || p.userData.category === cat;
-        p.userData.__dimmed = !match;
-    });
+
+/* =========================================================
+   FILTER
+========================================================= */
+
+function applyFilter(
+    category
+) {
+
+    /*
+        Bila sedang membuka foto lalu
+        foto tersebut tidak cocok filter,
+        keluar dulu.
+    */
+
+    if (
+        zoomedMesh &&
+        category !== 'all' &&
+        zoomedMesh.userData.category !==
+        category
+    ) {
+
+        zoomOut();
+    }
+
+
+    planes.forEach(
+        (plane) => {
+
+            const match =
+                category === 'all' ||
+                plane.userData.category ===
+                category;
+
+
+            plane.userData.__dimmed =
+                !match;
+
+
+            if (
+                !match
+            ) {
+
+                plane.userData
+                    .targetScale =
+                    1;
+            }
+        }
+    );
 }
 
-function openOverlay(item) {
-    overlayImg.style.backgroundImage = `url(https://picsum.photos/seed/structure${item.seed}/800/1000)`;
-    overlayTitle.textContent = item.title;
-    overlayCategory.textContent = item.category;
-    overlayDesc.textContent = item.desc;
-    overlay.classList.add('open');
-    overlay.setAttribute('aria-hidden', 'false');
-    overlayOpen = true;
-    controls.autoRotate = false;
-    clearTimeout(resumeTimer);
+
+/* =========================================================
+   ZOOM TO PHOTO
+========================================================= */
+
+function zoomToMesh(
+    mesh
+) {
+
+    zoomedMesh =
+        mesh;
+
+
+    /*
+        Hentikan inertia wheel yang
+        mungkin masih tersisa.
+    */
+
+    zoomVelocity =
+        0;
+
+
+    controls.enabled =
+        false;
+
+
+    controls.autoRotate =
+        false;
+
+
+    /*
+        Ambil posisi world dari mesh.
+
+        Penting karena mesh berada
+        di dalam galleryGroup yang
+        bisa bergerak / berotasi.
+    */
+
+    const meshWorldPosition =
+        new THREE.Vector3();
+
+
+    mesh.getWorldPosition(
+        meshWorldPosition
+    );
+
+
+    /*
+        Arah radial dari tengah Jupiter
+        menuju foto.
+    */
+
+    const direction =
+        meshWorldPosition
+            .clone()
+            .normalize();
+
+
+    /*
+        Jarak dari foto.
+
+        Desktop bisa lebih dekat,
+        mobile sedikit lebih jauh supaya
+        info panel dan foto tidak terlalu
+        penuh layar.
+    */
+
+    const isMobile =
+        window.innerWidth <= 600;
+
+
+    /*
+        Dijauhkan dari nilai sebelumnya (6.6 / 5.5) supaya
+        foto yang di-zoom tidak terlalu mepet layar, baik
+        di desktop maupun mobile.
+    */
+
+    const zoomOffset =
+        isMobile
+            ? 10
+            : 8;
+
+
+    const cameraPosition =
+        meshWorldPosition
+            .clone()
+            .add(
+                direction.multiplyScalar(
+                    zoomOffset
+                )
+            );
+
+
+    const lookAtPosition =
+        meshWorldPosition.clone();
+
+
+    gsap.killTweensOf(
+        camera.position
+    );
+
+
+    gsap.killTweensOf(
+        controls.target
+    );
+
+
+    /*
+        Kamera mendekati foto.
+    */
+
+    gsap.to(
+        camera.position,
+
+        {
+
+            x:
+                cameraPosition.x,
+
+            y:
+                cameraPosition.y,
+
+            z:
+                cameraPosition.z,
+
+            duration:
+                1.1,
+
+            ease:
+                'power3.inOut',
+
+            onUpdate: () => {
+
+                controls.update();
+            }
+        }
+    );
+
+
+    /*
+        Target kamera bergerak
+        menuju foto.
+    */
+
+    gsap.to(
+        controls.target,
+
+        {
+
+            x:
+                lookAtPosition.x,
+
+            y:
+                lookAtPosition.y,
+
+            z:
+                lookAtPosition.z,
+
+            duration:
+                1.1,
+
+            ease:
+                'power3.inOut',
+
+            onUpdate: () => {
+
+                controls.update();
+            },
+
+            onComplete: () => {
+
+                showInfo(
+                    mesh.userData
+                );
+            }
+        }
+    );
+
+
+    closeZoomBtn
+        .classList
+        .add(
+            'visible'
+        );
 }
-function closeOverlayFn() {
-    overlay.classList.remove('open');
-    overlay.setAttribute('aria-hidden', 'true');
-    overlayOpen = false;
-    controls.autoRotate = true;
+
+
+/* =========================================================
+   ZOOM OUT
+========================================================= */
+
+function zoomOut() {
+
+    if (
+        !zoomedMesh
+    ) {
+
+        return;
+    }
+
+
+    zoomedMesh =
+        null;
+
+
+    hideInfo();
+
+
+    closeZoomBtn
+        .classList
+        .remove(
+            'visible'
+        );
+
+
+    gsap.killTweensOf(
+        camera.position
+    );
+
+
+    gsap.killTweensOf(
+        controls.target
+    );
+
+
+    gsap.to(
+        camera.position,
+
+        {
+
+            x:
+                homeCameraPos.x,
+
+            y:
+                homeCameraPos.y,
+
+            z:
+                homeCameraPos.z,
+
+            duration:
+                1,
+
+            ease:
+                'power3.inOut',
+
+            onUpdate: () => {
+
+                controls.update();
+            },
+
+            onComplete: () => {
+
+                controls.enabled =
+                    true;
+
+
+                controls.autoRotate =
+                    true;
+            }
+        }
+    );
+
+
+    gsap.to(
+        controls.target,
+
+        {
+
+            x:
+                homeTarget.x,
+
+            y:
+                homeTarget.y,
+
+            z:
+                homeTarget.z,
+
+            duration:
+                1,
+
+            ease:
+                'power3.inOut',
+
+            onUpdate: () => {
+
+                controls.update();
+            }
+        }
+    );
 }
-closeOverlay.addEventListener('click', closeOverlayFn);
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOverlayFn(); });
-overlay.addEventListener('click', (e) => { if (e.target === overlay) closeOverlayFn(); });
 
-filterBtn.addEventListener('click', () => filtersPanel.classList.toggle('open'));
-filtersPanel.querySelectorAll('button').forEach(btn => {
-    btn.addEventListener('click', () => {
-        filtersPanel.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        applyFilter(btn.dataset.cat);
-    });
-});
 
-// Resize di-debounce lewat rAF supaya nggak nembak setSize berkali-kali
-// pas user resize window / rotate device -> mencegah frame drop beruntun.
-let resizePending = false;
-window.addEventListener('resize', () => {
-    if (resizePending) return;
-    resizePending = true;
-    requestAnimationFrame(() => {
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight, false);
-        resizePending = false;
-    });
-});
+/* =========================================================
+   INFO
+========================================================= */
 
-// Pause render loop kalau tab nggak aktif -> hemat resource, dan mencegah
-// delta-time raksasa (dt melompat) pas balik ke tab yang bikin animasi "kaget"/patah.
-let isVisible = true;
-document.addEventListener('visibilitychange', () => {
-    isVisible = document.visibilityState === 'visible';
-    if (isVisible) clock.getDelta(); // reset delta biar nggak ada lompatan besar
-});
+function showInfo(
+    item
+) {
 
-const clock = new THREE.Clock();
-const MAX_DT = 1 / 30; // clamp delta biar animasi tetap stabil walau ada frame drop sesaat
+    infoTitle.textContent =
+        item.title;
+
+
+    infoCategory.textContent =
+        item.category;
+
+
+    infoDesc.textContent =
+        item.desc;
+
+
+    infoPanel.setAttribute(
+        'aria-hidden',
+        'false'
+    );
+
+
+    gsap.killTweensOf(
+        infoPanel
+    );
+
+
+    gsap.set(
+        infoPanel,
+
+        {
+            y:
+                16
+        }
+    );
+
+
+    gsap.to(
+        infoPanel,
+
+        {
+
+            opacity:
+                1,
+
+            y:
+                0,
+
+            duration:
+                0.45,
+
+            ease:
+                'power2.out',
+
+            pointerEvents:
+                'auto'
+        }
+    );
+}
+
+
+function hideInfo() {
+
+    infoPanel.setAttribute(
+        'aria-hidden',
+        'true'
+    );
+
+
+    gsap.killTweensOf(
+        infoPanel
+    );
+
+
+    gsap.to(
+        infoPanel,
+
+        {
+
+            opacity:
+                0,
+
+            y:
+                16,
+
+            duration:
+                0.3,
+
+            ease:
+                'power2.in',
+
+            pointerEvents:
+                'none'
+        }
+    );
+}
+
+
+/* =========================================================
+   CLOSE
+========================================================= */
+
+closeZoomBtn.addEventListener(
+    'click',
+
+    (event) => {
+
+        event.stopPropagation();
+
+        zoomOut();
+    }
+);
+
+
+window.addEventListener(
+    'keydown',
+
+    (event) => {
+
+        if (
+            event.key ===
+                'Escape' &&
+            zoomedMesh
+        ) {
+
+            zoomOut();
+        }
+    }
+);
+
+
+/* =========================================================
+   FILTER BUTTON
+========================================================= */
+
+filterBtn.addEventListener(
+    'click',
+
+    () => {
+
+        filtersPanel
+            .classList
+            .toggle(
+                'open'
+            );
+    }
+);
+
+
+/* =========================================================
+   FILTER ITEMS
+========================================================= */
+
+filtersPanel
+    .querySelectorAll(
+        'button'
+    )
+    .forEach(
+        (button) => {
+
+            button.addEventListener(
+                'click',
+
+                () => {
+
+                    filtersPanel
+                        .querySelectorAll(
+                            'button'
+                        )
+                        .forEach(
+                            (otherButton) => {
+
+                                otherButton
+                                    .classList
+                                    .remove(
+                                        'active'
+                                    );
+                            }
+                        );
+
+
+                    button
+                        .classList
+                        .add(
+                            'active'
+                        );
+
+
+                    applyFilter(
+                        button.dataset.cat
+                    );
+                }
+            );
+        }
+    );
+
+
+/* =========================================================
+   FOOTER MOBILE MENU TOGGLE
+========================================================= */
+
+const siteFooter =
+    document.getElementById('siteFooter');
+
+const footerMenuToggle =
+    document.getElementById('footerMenuToggle');
+
+footerMenuToggle?.addEventListener(
+    'click',
+
+    () => {
+
+        const isOpen =
+            siteFooter.classList.toggle('menu-open');
+
+        footerMenuToggle.setAttribute(
+            'aria-expanded',
+            String(isOpen)
+        );
+    }
+);
+
+
+/* =========================================================
+   RESPONSIVE CAMERA
+========================================================= */
+
+function updateResponsiveCamera() {
+
+    camera.aspect =
+        window.innerWidth /
+        window.innerHeight;
+
+
+    camera.updateProjectionMatrix();
+
+
+    renderer.setPixelRatio(
+        getPixelRatio()
+    );
+
+
+    renderer.setSize(
+        window.innerWidth,
+        window.innerHeight,
+        false
+    );
+
+
+    /*
+        Hitung ulang home distance.
+    */
+
+    const distance =
+        getHomeDistance();
+
+
+    /*
+        Home selalu berada di depan
+        pusat Jupiter.
+    */
+
+    homeCameraPos.set(
+        0,
+        0,
+        distance
+    );
+
+
+    homeTarget.set(
+        0,
+        0,
+        0
+    );
+
+
+    /*
+        Bila user sedang tidak membuka
+        foto, kamera langsung disesuaikan
+        agar Jupiter kembali muat layar.
+    */
+
+    if (
+        !zoomedMesh
+    ) {
+
+        camera.position.copy(
+            homeCameraPos
+        );
+
+
+        controls.target.copy(
+            homeTarget
+        );
+
+
+        controls.update();
+    }
+}
+
+
+/* =========================================================
+   RESIZE
+========================================================= */
+
+let resizePending =
+    false;
+
+
+window.addEventListener(
+    'resize',
+
+    () => {
+
+        if (
+            resizePending
+        ) {
+
+            return;
+        }
+
+
+        resizePending =
+            true;
+
+
+        requestAnimationFrame(
+            () => {
+
+                updateResponsiveCamera();
+
+                resizePending =
+                    false;
+            }
+        );
+    }
+);
+
+
+/* =========================================================
+   ORIENTATION CHANGE MOBILE
+========================================================= */
+
+window.addEventListener(
+    'orientationchange',
+
+    () => {
+
+        /*
+            Browser mobile kadang belum
+            selesai mengubah viewport tepat
+            saat event orientationchange.
+
+            Dua RAF memberi browser waktu
+            menyelesaikan layout tanpa timer
+            yang berlebihan.
+        */
+
+        requestAnimationFrame(
+            () => {
+
+                requestAnimationFrame(
+                    () => {
+
+                        updateResponsiveCamera();
+                    }
+                );
+            }
+        );
+    }
+);
+
+
+/* =========================================================
+   VISIBILITY
+========================================================= */
+
+let isVisible =
+    true;
+
+
+document.addEventListener(
+    'visibilitychange',
+
+    () => {
+
+        isVisible =
+            document.visibilityState ===
+            'visible';
+
+
+        if (
+            isVisible
+        ) {
+
+            /*
+                Reset delta supaya animasi
+                tidak meloncat ketika tab
+                kembali aktif.
+            */
+
+            clock.getDelta();
+        }
+    }
+);
+
+
+/* =========================================================
+   CLOCK
+========================================================= */
+
+const clock =
+    new THREE.Clock();
+
+
+const MAX_DT =
+    1 / 30;
+
+
+/* =========================================================
+   INERTIA ZOOM
+========================================================= */
+
+function applyInertiaZoom(
+    dt
+) {
+
+    if (
+        Math.abs(
+            zoomVelocity
+        ) < 0.0005
+    ) {
+
+        zoomVelocity =
+            0;
+
+        return;
+    }
+
+
+    if (
+        zoomedMesh
+    ) {
+
+        zoomVelocity =
+            0;
+
+        return;
+    }
+
+
+    const frictionThisFrame =
+        Math.pow(
+            ZOOM_FRICTION,
+            dt * 60
+        );
+
+
+    const offset =
+        camera.position
+            .clone()
+            .sub(
+                controls.target
+            );
+
+
+    let distance =
+        offset.length();
+
+
+    distance =
+        THREE.MathUtils.clamp(
+
+            distance +
+            zoomVelocity,
+
+            controls.minDistance,
+
+            controls.maxDistance
+        );
+
+
+    if (
+        distance ===
+            controls.minDistance ||
+        distance ===
+            controls.maxDistance
+    ) {
+
+        zoomVelocity *=
+            0.5;
+    }
+
+
+    offset
+        .normalize()
+        .multiplyScalar(
+            distance
+        );
+
+
+    camera.position
+        .copy(
+            controls.target
+        )
+        .add(
+            offset
+        );
+
+
+    zoomVelocity *=
+        frictionThisFrame;
+}
+
+
+/* =========================================================
+   BILLBOARD PHOTO
+========================================================= */
+
+function updatePhotoBillboards() {
+
+    /*
+        Ini bagian penting.
+
+        Quaternion world kamera
+        dikonversi ke local space
+        galleryGroup supaya foto tetap
+        sejajar dengan layar meskipun
+        galleryGroup berotasi.
+
+        Jika langsung:
+            p.quaternion.copy(camera.quaternion)
+
+        hasilnya bisa keliru ketika parent
+        galleryGroup memiliki rotation.
+    */
+
+    const cameraWorldQuaternion =
+        new THREE.Quaternion();
+
+
+    camera.getWorldQuaternion(
+        cameraWorldQuaternion
+    );
+
+
+    const parentWorldQuaternion =
+        new THREE.Quaternion();
+
+
+    galleryGroup.getWorldQuaternion(
+        parentWorldQuaternion
+    );
+
+
+    const inverseParentQuaternion =
+        parentWorldQuaternion
+            .clone()
+            .invert();
+
+
+    const localBillboardQuaternion =
+        inverseParentQuaternion
+            .multiply(
+                cameraWorldQuaternion
+            );
+
+
+    planes.forEach(
+        (plane) => {
+
+            plane.quaternion.copy(
+                localBillboardQuaternion
+            );
+        }
+    );
+}
+
+
+/* =========================================================
+   ANIMATION LOOP
+========================================================= */
 
 function animate() {
-    requestAnimationFrame(animate);
-    if (!isVisible) return;
 
-    const dt = Math.min(clock.getDelta(), MAX_DT);
-    const time = clock.getElapsedTime();
+    requestAnimationFrame(
+        animate
+    );
 
-    // Efek mengambang (breathing) — sudah time-based, jadi otomatis konsisten
-    galleryGroup.position.y = Math.sin(time * 0.8) * 0.35;
-    galleryGroup.rotation.z = Math.sin(time * 0.4) * 0.05;
 
-    raycaster.setFromCamera(pointer, camera);
-    const hits = pointerScreen.active ? raycaster.intersectObjects(planes, false) : [];
-    const newHover = hits.length ? hits[0].object : null;
+    if (
+        !isVisible
+    ) {
 
-    if (newHover !== hovered) {
-        if (hovered && !hovered.userData.__dimmed) {
-            hovered.userData.targetScale = 1;
-        }
-        hovered = newHover;
-        if (hovered && !hovered.userData.__dimmed) {
-            hovered.userData.targetScale = 1.25;
-            canvas.style.cursor = 'pointer';
-        } else {
-            canvas.style.cursor = 'grab';
-        }
+        return;
     }
 
-    // Animasi opacity & scale lewat damp berbasis delta-time, gantikan gsap-per-frame.
-    // Hasilnya: mulus di FPS berapa pun, dan nggak ada retrigger tween yang bikin nyendat.
-    planes.forEach(p => {
-        const dimmed = p.userData.__dimmed;
-        const targetOpacity = dimmed ? 0.05 : (p === hovered ? 1.0 : 0.85);
-        p.material.opacity = THREE.MathUtils.damp(p.material.opacity, targetOpacity, 6, dt);
 
-        const targetScale = p.userData.targetScale;
-        const newScale = THREE.MathUtils.damp(p.scale.x, targetScale, 10, dt);
-        p.scale.setScalar(newScale);
-    });
+    const dt =
+        Math.min(
+            clock.getDelta(),
+            MAX_DT
+        );
+
+
+    const time =
+        clock.getElapsedTime();
+
+
+    /*
+        Breathing effect hanya saat
+        gallery tidak sedang focus.
+    */
+
+    if (
+        !zoomedMesh
+    ) {
+
+        galleryGroup.position.y =
+            Math.sin(
+                time * 0.8
+            ) * 0.35;
+
+
+        galleryGroup.rotation.z =
+            Math.sin(
+                time * 0.4
+            ) * 0.05;
+    }
+
+
+    /*
+        Update OrbitControls lebih awal
+        supaya quaternion kamera terbaru
+        tersedia untuk billboard.
+    */
 
     controls.update();
-    applyInertiaZoom(dt);
-    renderer.render(scene, camera);
-}
 
-function applyInertiaZoom(dt) {
-    if (Math.abs(zoomVelocity) < 0.0005) { zoomVelocity = 0; return; }
 
-    // Friction dikompensasi ke delta-time supaya laju peluruhan konsisten
-    // walau frame rate naik-turun (bukan cuma dikali tiap frame mentah).
-    const frictionThisFrame = Math.pow(ZOOM_FRICTION, dt * 60);
+    /*
+        Zoom inertia.
+    */
 
-    const offset = camera.position.clone().sub(controls.target);
-    let dist = offset.length();
-    dist = THREE.MathUtils.clamp(dist + zoomVelocity, controls.minDistance, controls.maxDistance);
+    applyInertiaZoom(
+        dt
+    );
 
-    // Kalau udah mentok min/max, redam cepat biar ga "nempel" di batas dengan kaku
-    if (dist === controls.minDistance || dist === controls.maxDistance) {
-        zoomVelocity *= 0.5;
+
+    /*
+        Semua foto selalu paralel
+        terhadap layar.
+    */
+
+    updatePhotoBillboards();
+
+
+    /* =====================================================
+       HOVER RAYCAST
+    ===================================================== */
+
+    if (
+        pointerScreen.active
+    ) {
+
+        raycaster.setFromCamera(
+            pointer,
+            camera
+        );
     }
 
-    offset.normalize().multiplyScalar(dist);
-    camera.position.copy(controls.target).add(offset);
 
-    zoomVelocity *= frictionThisFrame;
+    const hits =
+        pointerScreen.active
+            ? raycaster.intersectObjects(
+                planes,
+                false
+            )
+            : [];
+
+
+    /*
+        Cari hit pertama yang tidak
+        sedang dimmed oleh filter.
+    */
+
+    let newHover =
+        null;
+
+
+    for (
+        const hit of hits
+    ) {
+
+        if (
+            !hit.object
+                .userData
+                .__dimmed
+        ) {
+
+            newHover =
+                hit.object;
+
+            break;
+        }
+    }
+
+
+    if (
+        newHover !==
+        hovered
+    ) {
+
+        if (
+            hovered &&
+            !hovered.userData.__dimmed &&
+            hovered !== zoomedMesh
+        ) {
+
+            hovered.userData
+                .targetScale =
+                1;
+        }
+
+
+        hovered =
+            newHover;
+
+
+        if (
+            hovered &&
+            hovered !==
+            zoomedMesh
+        ) {
+
+            hovered.userData
+                .targetScale =
+                1.25;
+
+
+            canvas.style.cursor =
+                'pointer';
+        }
+
+        else {
+
+            canvas.style.cursor =
+                zoomedMesh
+                    ? 'zoom-out'
+                    : 'grab';
+        }
+    }
+
+
+    /* =====================================================
+       PLANE TRANSITIONS
+    ===================================================== */
+
+    planes.forEach(
+        (plane) => {
+
+            const dimmed =
+                plane.userData.__dimmed;
+
+
+            const targetOpacity =
+                dimmed
+                    ? 0.05
+                    : 1;
+
+
+            plane.material.opacity =
+                THREE.MathUtils.damp(
+
+                    plane.material.opacity,
+
+                    targetOpacity,
+
+                    6,
+
+                    dt
+                );
+
+
+            const targetScale =
+                plane.userData
+                    .targetScale;
+
+
+            const newScale =
+                THREE.MathUtils.damp(
+
+                    plane.scale.x,
+
+                    targetScale,
+
+                    10,
+
+                    dt
+                );
+
+
+            plane.scale.setScalar(
+                newScale
+            );
+        }
+    );
+
+
+    /*
+        Render.
+    */
+
+    renderer.render(
+        scene,
+        camera
+    );
 }
 
-animate();
+
+/* =========================================================
+   START (ambil data dulu, baru bangun gallery)
+========================================================= */
+
+(async () => {
+
+    await fetchPhotos();
+
+    buildGallery();
+
+    updateResponsiveCamera();
+
+    animate();
+
+})();
